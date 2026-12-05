@@ -1,6 +1,6 @@
 # HookLab Studio
 
-Codex plugin marketplace for HookLab Studio. Connects Codex to HookLab tools and bundles the video reverse-engineering and creation Skills.
+Plugin marketplace for Codex and Claude Code. Connects your agent to HookLab tools and bundles video reverse-engineering and creation Skills.
 
 ## Install in Codex
 
@@ -9,6 +9,14 @@ Codex plugin marketplace for HookLab Studio. Connects Codex to HookLab tools and
 3. Sign in to HookLab, open Studio → **Как подключить**, and create a Codex credential. Enter it in the plugin authorization prompt.
 
 The MCP server exposes HookLab niche search, trends, idea scoring, scripts, TikTok analysis, and locally processed video-reverse billing/status tools. Video media stays on the user's machine.
+
+## Install in Claude Code
+
+1. In Claude Code, run `/plugin marketplace add HookLab-IO/hooklab-studio`.
+2. Run `/plugin`, open **Discover**, and install **HookLab Studio** from `hooklab-studio`.
+3. Set `HOOKLAB_STUDIO_CREDENTIAL` in the environment used to launch Claude Code, then restart Claude Code. Create a Claude credential in HookLab Studio → **Как подключить**; the plugin reads it from that environment variable.
+
+You can also use the CLI: `claude plugin marketplace add HookLab-IO/hooklab-studio`, then `claude plugin install hooklab-studio@hooklab-studio`.
 
 ## Bundled skills
 

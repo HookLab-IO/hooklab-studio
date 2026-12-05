@@ -1,0 +1,14 @@
+{
+  "name": "hooklab-studio",
+  "description": "Connect Claude Code to HookLab Studio and video creation skills.",
+  "owner": {
+    "name": "HookLab-IO"
+  },
+  "plugins": [
+    {
+      "name": "hooklab-studio",
+      "source": "./.agents/plugins/hooklab-studio",
+      "description": "HookLab tools, video analysis, and local creation skills."
+    }
+  ]
+}

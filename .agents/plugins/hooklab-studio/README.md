@@ -19,6 +19,6 @@ MCP URL: `https://hooklab-hooklab.waw0.amvera.tech/api/studio/mcp`
 
 Download the archive from Studio → «Как подключить» while signed in. Install the plugin in Codex or Claude Code, then create the matching connection there. The site creates a scoped `HLSC-` credential and shows it once; entering that credential in the host's secure MCP authorization is the step that actually connects the agent. The root `STUDIO-` key is not used by the bundled plugin, and no user secrets are stored in the package.
 
-Codex requests authorization through the plugin's API-key flow. Claude Code reads `HOOKLAB_STUDIO_CREDENTIAL` from its protected environment/secret store. Confirm a working setup with the real `studio_status` response.
+Codex requests authorization through the plugin's API-key flow. Claude Code reads `HOOKLAB_STUDIO_CREDENTIAL` from the environment used to launch Claude Code. Create a Claude credential in Studio → «Как подключить», save it in your local environment or secret manager, and restart Claude Code. Confirm a working setup with the real `studio_status` response.
 
-The MCP endpoint is included in source but becomes reachable only after the updated HookLab server is deployed. Treat this package as a private preview until upstream Skills' redistribution terms have been reviewed.
+The MCP endpoint is included in source but becomes reachable only after the updated HookLab server is deployed.
