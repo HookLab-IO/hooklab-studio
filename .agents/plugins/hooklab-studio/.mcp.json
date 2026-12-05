@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "hooklab": {
+      "type": "http",
+      "url": "https://hooklab-hooklab.waw0.amvera.tech/api/studio/mcp",
+      "headers": {
+        "Authorization": "Bearer ${HOOKLAB_STUDIO_CREDENTIAL}"
+      }
+    }
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "hooklab-studio",
+  "version": "0.2.0",
+  "description": "Connect your agent to HookLab tools and local video creation workflows.",
+  "author": {
+    "name": "HookLab"
+  },
+  "keywords": [
+    "hooklab",
+    "video",
+    "motion",
+    "mcp",
+    "skills"
+  ],
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/hooklab-studio/SKILL.md",
+      "interface": {
+        "displayName": "HookLab Studio",
+        "shortDescription": "Your video agent, connected to HookLab",
+        "longDescription": "HookLab tools plus bundled skills for reverse engineering, motion design, and video creation.",
+        "developerName": "HookLab",
+        "category": "Productivity",
+        "capabilities": [
+          "Read",
+          "Write"
+        ],
+        "brandColor": "#35F1BC",
+        "defaultPrompt": [
+          "Connect my agent to HookLab Studio",
+          "Help me reverse-engineer this video locally"
+        ]
+      }
+    }
+  }
+}

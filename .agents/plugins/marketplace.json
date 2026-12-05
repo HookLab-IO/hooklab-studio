@@ -1,0 +1,15 @@
+{
+  "name": "hooklab-local",
+  "plugins": [
+    {
+      "name": "hooklab-studio",
+      "source": {
+        "source": "local",
+        "path": "./.agents/plugins/hooklab-studio"
+      },
+      "interface": {
+        "displayName": "HookLab Studio"
+      }
+    }
+  ]
+}
