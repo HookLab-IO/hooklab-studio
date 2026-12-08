@@ -1,11 +1,22 @@
 # Studio connection
 
-Use the configured HookLab MCP URL from the installed plugin. In production it must use HTTPS. Never guess or replace the endpoint.
+Подключение идёт через одноразовую ссылку. Ключ Studio (`STUDIO-…`) вводится человеком только на странице HookLab — агент его не видит и не просит.
 
-1. Check for an existing authorized connection with `studio_status`.
-2. If absent, direct the user to Studio → «Как подключить». They download/install the plugin and choose Codex or Claude Code; the signed-in page issues a scoped `HLSC-` connection credential and shows it once.
-3. Enter that credential only in the agent host's secure MCP authorization flow. Never ask for the root `STUDIO-` key for routine plugin access.
-4. The plugin connects to `/api/studio/mcp`. Codex uses the plugin's API-key authorization prompt. Claude Code uses `HOOKLAB_STUDIO_CREDENTIAL` through a protected environment/secret store.
-5. Confirm the connection using the real `studio_status` response, then discover current tools and schemas with `studio_list_tools`.
+1. Проверь состояние: если `studio_status` отвечает `authorized`, подключение уже есть — ничего больше не делай.
+2. Если нет, вызови `studio_connect_start`. Мост плагина локально создаёт credential `HLSC-…`, отправляет серверу только его хеш и получает одноразовую ссылку (живёт 10 минут) и короткий код сверки.
+3. Покажи пользователю ссылку и код одним коротким сообщением: «Открой ссылку, сверь код и вставь свой ключ Studio в форму на странице». Не объясняй внутреннее устройство.
+4. Вызови `studio_connect_status` с `wait_seconds` (например 20) и повторяй, пока статус `pending`.
+5. Статус `connected` означает, что сервер подтвердил подключение и `studio_status` вернул `authorized`. Только после этого сообщай об успехе, затем вызови `studio_list_tools`.
+6. `expired` или `cancelled` — ссылка больше не действует (истекла или 5 раз введён неверный ключ): вызови `studio_connect_start` заново.
 
-For a separate manual REST client only, the signed-in user may create a root Studio key and exchange it once at `POST /api/studio/connect`; keep the returned scoped credential secure. Never put either secret in a URL, source file, shell history, telemetry or log. Do not retry issuance after an unclear response until the user checks Studio connections.
+Запрещено: просить ключ `STUDIO-` или credential `HLSC-` в чате, подставлять их в URL, shell-команду, переменную окружения или обычный файл, повторять попытки без нового вызова `studio_connect_start`.
+
+Credential хранится самим мостом: macOS Keychain, libsecret или Windows DPAPI; если системного хранилища нет, мост использует файл с правами 0600 и честно сообщает об этом. Если среда не запускает локальные MCP-серверы, это не поддерживается автоматически: опиши пользователю ручной вариант из README плагина и не заявляй, что подключение выполнено.
+
+Ручной вариант только для отдельных REST-клиентов: человек создаёт ключ в кабинете и обменивает его на scoped credential через `POST /api/studio/connect`.
+
+## Видимость инструментов и другие хосты
+
+Мост показывает все инструменты Studio сразу (публичный каталог сервера), но до подключения они отвечают подсказкой «вызови `studio_connect_start`». После подтверждения мост уведомляет хост об изменении списка. Если инструментов Studio всё равно нет в списке, это ограничение хоста: попроси пользователя начать новый чат или перезапустить приложение. Подключение сохранено, ссылку выдавать заново не нужно.
+
+ChatGPT и Claude в браузере подключаются без моста: пользователь добавляет коннектор с адресом MCP, хост сам запускает OAuth, а вход выглядит так же — страница HookLab и только ключ Studio. В таком окружении `studio_connect_start` не нужен: если инструменты Studio видны и `studio_status` отвечает `authorized`, подключение уже есть.

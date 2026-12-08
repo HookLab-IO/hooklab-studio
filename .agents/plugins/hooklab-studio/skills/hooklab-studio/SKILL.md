@@ -10,10 +10,10 @@ Use this skill when the user asks to connect to HookLab, use HookLab tools, insp
 ## Core rules
 
 - HookLab Studio is a bridge to HookLab services, not a separate AI model or chat.
-- Routine agent access uses a scoped **connection credential** (`HLSC-`), issued from the signed-in Studio page. A root **Studio key** (`STUDIO-`) exists only for manual REST-client setup and must not be used by the bundled plugin.
+- Routine agent access uses a scoped **connection credential** (`HLSC-`) that the local bridge creates itself and the server activates after the user enters their **Studio key** (`STUDIO-`) on the HookLab connection page. The agent never sees or asks for the Studio key.
 - Never ask for an OpenRouter key or any provider key owned by HookLab.
 - Never print a Studio key or connection credential in logs, shell output, source files, commits, telemetry or final responses.
-- Store secrets only in a secure secret store supported by the host agent. If none exists, ask the user to provide the secret through the supported secure connection flow; do not write it to a plain text file.
+- Secrets stay inside the local bridge and the OS secret store. Never copy a Studio key or credential into chat, URLs, shell commands, environment variables or ordinary files.
 - Never invent API endpoints, tool names, balance, prices, task progress or success states.
 - Discover the actual tools and schemas from the connected Agent API before calling them.
 - Every operation must be scoped to the authenticated HookLab account and this agent connection.
@@ -21,17 +21,13 @@ Use this skill when the user asks to connect to HookLab, use HookLab tools, insp
 
 ## Connection workflow
 
-1. Check whether HookLab Studio is already configured and authenticated.
-   If the bundled `hooklab` MCP server is available, begin with `studio_status`; the plugin packages the Studio, video reverse-engineering, and local video-creation Skills together.
-2. If not, guide the user to Studio → «Как подключить», download/install the plugin, then have them choose Codex or Claude Code. The account page creates a scoped connection credential and shows it once. Creating a credential alone does not mean the host agent is connected.
-3. Accept that credential only in the agent host's secure MCP connection setup. Never ask for the root Studio key for routine calls.
-4. Authenticate against the MCP URL configured by the installed plugin. Do not guess or replace the endpoint.
-5. Store only the credential form and location explicitly supported by the host environment.
-6. Verify authorization using a real status response.
-7. Discover the available tools and their server-provided schemas.
-8. Do not claim connection success until the server confirms it.
+1. Проверь, настроен ли HookLab Studio: вызови `studio_status`.
+2. Если подключения нет — следуй `references/connection.md`: `studio_connect_start` → покажи пользователю ссылку и код сверки → `studio_connect_status`.
+3. Не проси ключ Studio и credential в чате; человек вводит ключ только на странице HookLab.
+4. Подключение считается завершённым только после `connected` от `studio_connect_status` и реального `studio_status`.
+5. Затем получи инструменты и схемы через `studio_list_tools`.
 
-If the plugin is not installed or its configured MCP endpoint is unavailable, report the exact missing step. Do not simulate a connected state.
+Если плагин не установлен или локальный мост недоступен, назови недостающий шаг. Не имитируй подключённое состояние.
 
 Bundling a Skill does not imply that its server-side tools or billing entitlements exist; verify discovery before claiming availability.
 

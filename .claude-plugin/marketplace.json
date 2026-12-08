@@ -2,7 +2,7 @@
   "name": "hooklab-studio",
   "description": "Connect Claude Code to HookLab Studio and video creation skills.",
   "owner": {
-    "name": "HookLab-IO"
+    "name": "HookLab corp."
   },
   "plugins": [
     {

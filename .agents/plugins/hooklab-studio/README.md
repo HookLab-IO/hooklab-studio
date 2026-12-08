@@ -15,10 +15,27 @@ Skills are bundled under `skills/`; installing this package makes them available
 
 ## Connection
 
-MCP URL: `https://hooklab-hooklab.waw0.amvera.tech/api/studio/mcp`
+Plugin ships a local stdio MCP bridge (`scripts/hooklab-mcp.mjs`, Node 18+, no dependencies). It adds two tools, `studio_connect_start` and `studio_connect_status`, and forwards all other calls to `https://hooklab-hooklab.waw0.amvera.tech/api/studio/mcp`.
 
-Download the archive from Studio → «Как подключить» while signed in. Install the plugin in Codex or Claude Code, then create the matching connection there. The site creates a scoped `HLSC-` credential and shows it once; entering that credential in the host's secure MCP authorization is the step that actually connects the agent. The root `STUDIO-` key is not used by the bundled plugin, and no user secrets are stored in the package.
+1. Install the plugin and tell the agent: «Подключи HookLab Studio».
+2. The agent shows a one-time link (valid 10 minutes) and a short check code.
+3. Open the link, compare the code with the chat and enter your `STUDIO-` key in the form on the HookLab page. The key is never sent to the agent, a URL, a shell command or a file.
+4. The server verifies the key and activates the connection. The agent reports success only after the server confirms it.
 
-Codex requests authorization through the plugin's API-key flow. Claude Code reads `HOOKLAB_STUDIO_CREDENTIAL` from the environment used to launch Claude Code. Create a Claude credential in Studio → «Как подключить», save it in your local environment or secret manager, and restart Claude Code. Confirm a working setup with the real `studio_status` response.
+How the credential reaches the agent: the bridge creates the `HLSC-` credential locally, sends the server only its SHA-256 and keeps the credential in the OS secret store (macOS Keychain, libsecret, Windows DPAPI). Without a system store it falls back to a `0600` file and says so. `HOOKLAB_STUDIO_URL` overrides the server address for testing.
 
-The MCP endpoint is included in source but becomes reachable only after the updated HookLab server is deployed.
+Support status: Claude Code reads `.mcp.json` (`${CLAUDE_PLUGIN_ROOT}`). For Codex the bundled `mcp.json` and `agents/openai.yaml` use the same bridge with `HOOKLAB_AGENT_TYPE=codex`; this has not been verified on a released Codex build. If the plugin is not picked up, register the bridge manually, e.g. `codex mcp add hooklab --env HOOKLAB_AGENT_TYPE=codex -- node /path/to/scripts/hooklab-mcp.mjs`, and check the result with `studio_status`.
+
+Manual/legacy path for REST clients: create a root key in Studio and exchange it at `POST /api/studio/connect`.
+
+## Hosts and sign-in
+
+Sign-in looks the same everywhere: a HookLab page opens, you enter only your `STUDIO-` key, a short welcome plays and the agent is connected. In Studio the connections are simply named Claude and Codex (several of one kind: Codex 2). The connection is remembered, so a new chat does not ask for a link again.
+
+| Host | How it connects |
+| --- | --- |
+| Codex, Claude Code | This plugin. Say «Подключи HookLab Studio». The bridge also lists every Studio tool right away and tells the host when the list changes after connecting. |
+| Claude Desktop | Register the bridge in `claude_desktop_config.json` (`mcpServers.hooklab`: `command: node`, `args: [".../scripts/hooklab-mcp.mjs"]`, `env: {"HOOKLAB_AGENT_TYPE": "claude"}`), restart, then say «Подключи HookLab Studio». Not verified on every release. |
+| ChatGPT and Claude in the browser | No bridge needed. Add a custom connector with the server address `https://hooklab-hooklab.waw0.amvera.tech/api/studio/mcp`. The host starts OAuth by itself, opens the same HookLab page, you enter your `STUDIO-` key and return to the chat. |
+
+`HOOKLAB_AGENT_TYPE` accepts `codex`, `claude_code`, `claude`, `chatgpt`; it only affects the label shown in Studio. Test the bridge with `node --test scripts/hooklab-mcp.test.mjs`.

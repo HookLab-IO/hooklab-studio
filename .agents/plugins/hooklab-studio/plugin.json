@@ -1,11 +1,12 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "hooklab-studio",
-  "version": "0.2.1",
+  "version": "0.4.0",
   "description": "Connect your agent to HookLab tools and local video creation workflows.",
   "author": {
-    "name": "HookLab"
+    "name": "HookLab corp."
   },
+  "license": "LicenseRef-HookLab-Internal",
   "keywords": [
     "hooklab",
     "video",
@@ -20,7 +21,7 @@
         "displayName": "HookLab Studio",
         "shortDescription": "Your video agent, connected to HookLab",
         "longDescription": "HookLab tools plus bundled skills for reverse engineering, motion design, and video creation.",
-        "developerName": "HookLab",
+        "developerName": "HookLab corp.",
         "category": "Productivity",
         "capabilities": [
           "Read",
