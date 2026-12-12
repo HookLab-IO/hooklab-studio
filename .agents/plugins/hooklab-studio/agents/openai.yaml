@@ -1,8 +1,16 @@
+# Зависимости навыка для хостов OpenAI.
+#
+# ЧТО БЫЛО НЕ ТАК: здесь был только stdio-мост (`node ./scripts/hooklab-mcp.mjs`). ChatGPT в браузере не умеет запускать локальные
+# процессы, поэтому плагин показывался в списке установленных, но его MCP-сервер никогда не стартовал и инструментов HookLab в чате
+# не было (README при этом обещал «удалённый MCP-эндпоинт», а он нигде не был объявлен).
+#
+# КАК ТЕПЕРЬ: для OpenAI-хостов объявлен УДАЛЁННЫЙ MCP (streamable HTTP) с входом по OAuth. Хост сам откроет страницу HookLab,
+# человек введёт ключ STUDIO-, и инструменты появятся в чате. Codex на компьютере по-прежнему использует локальный мост из mcp.json:
+# имя сервера у обоих одно (`hooklab`), поэтому набор инструментов не дублируется.
 dependencies:
   tools:
     - type: mcp
       value: hooklab
-      description: Local HookLab Studio bridge (pairing + server tools)
-      transport: stdio
-      command: node
-      args: ["./scripts/hooklab-mcp.mjs"]
+      description: HookLab Studio — инструменты HookLab (вход по OAuth на странице HookLab)
+      transport: streamable_http
+      url: https://hooklabs.site/api/studio/mcp
