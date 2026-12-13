@@ -9,6 +9,9 @@
 //      и активирует подключение с этим хешем. Ключ STUDIO- мост и агент не видят вообще.
 //   4. Мост опрашивает сервер; «подключено» он сообщает только после ответа сервера и реального studio_status.
 //   5. Список инструментов виден сразу (публичный каталог), а после подключения хост получает notifications/tools/list_changed.
+// Опрос задач. Мост сам следит за тем, чтобы состояние ОДНОЙ задачи запрашивалось не чаще раза в 15 секунд (POLL_MS), даже если
+// агент вызывает studio_get_operation чаще. Параметр wait_seconds (0–45) позволяет подождать готовности одним вызовом: мост сам
+// повторяет проверки раз в 15 секунд и возвращается, когда задача готова. Проверка статуса НИЧЕГО не списывает и задачу не перезапускает.
 // Credential хранится в системном хранилище секретов (macOS Keychain, libsecret, Windows DPAPI); если его нет —
 // в файле с правами 0600 (мост честно сообщает, какой способ использован). В stdout, stderr и логи credential не попадает.
 
@@ -19,12 +22,12 @@ import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
-const BASE = (process.env.HOOKLAB_STUDIO_URL || 'https://hooklab-hooklab.waw0.amvera.tech').replace(/\/+$/, '');
+const BASE = (process.env.HOOKLAB_STUDIO_URL || 'https://hooklabs.site').replace(/\/+$/, '');
 const MCP_URL = `${BASE}/api/studio/mcp`;
-// Какой это хост, задаёт конфиг плагина (HOOKLAB_AGENT_TYPE). Для человека семейств всего два: Claude и Codex (ChatGPT — семейство Codex).
+// Какой это хост, задаёт конфиг плагина (HOOKLAB_AGENT_TYPE): Codex или Claude Code. ChatGPT и Claude (веб) подключаются по OAuth, мост им не нужен.
 const AGENT_TYPES = ['codex', 'claude_code', 'claude', 'chatgpt'];
 const AGENT_TYPE = AGENT_TYPES.includes(process.env.HOOKLAB_AGENT_TYPE) ? process.env.HOOKLAB_AGENT_TYPE : 'other';
-const AGENT_LABEL = { codex: 'Codex', chatgpt: 'Codex', claude_code: 'Claude', claude: 'Claude', other: 'Агент' }[AGENT_TYPE];
+const AGENT_LABEL = { codex: 'Codex', chatgpt: 'ChatGPT', claude_code: 'Claude Code', claude: 'Claude', other: 'Агент' }[AGENT_TYPE];
 const SERVICE = 'hooklab-studio';
 const FILE_DIR = process.env.HOOKLAB_STUDIO_HOME || join(homedir(), '.config', 'hooklab-studio');
 const CRED_RE = /^HLSC-[A-Za-z0-9_-]{43}$/;
@@ -185,6 +188,39 @@ async function connectStatus(args) {
   }
 }
 
+// ------------------------------------------------------------------ опрос задач: не чаще раза в POLL_MS на задачу
+const POLL_OVERRIDE = process.env.HOOKLAB_POLL_MS !== undefined;                                                          // переменная нужна только тестам
+const POLL_MS = POLL_OVERRIDE ? Math.max(0, Number(process.env.HOOKLAB_POLL_MS) || 0) : 15000;                           // обычный интервал, он же потолок
+const MIN_POLL_MS = 1000;                    // быстрее раза в секунду не опрашиваем никогда, что бы ни подсказал сервер
+const pollMsOf = new Map();                  // task_id -> интервал, который сервер назвал для этой задачи (Eco Mode: 3 с)
+/** Интервал для задачи: подсказка сервера (task.poll.retry_after_seconds), но не медленнее обычных 15 с и не быстрее 1 с. */
+const intervalFor = (key) => (POLL_OVERRIDE || !pollMsOf.has(key)) ? POLL_MS : Math.min(POLL_MS, Math.max(MIN_POLL_MS, pollMsOf.get(key)));
+const MAX_WAIT_S = 45;                       // дольше хост ждать ответ инструмента не обязан
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const lastCheck = new Map();                 // task_id -> когда в последний раз спрашивали сервер, пока задача выполнялась
+const taskOf = (r) => r && r.json && r.json.result && r.json.result.structuredContent && r.json.result.structuredContent.task;
+const isRunning = (task) => Boolean(task) && (task.status === 'queued' || task.status === 'running');
+
+/** studio_get_operation: проверка существующей задачи с соблюдением интервала. Новую задачу не создаёт, токены не трогает. */
+async function getOperation(connected, rpc, args) {
+  const { wait_seconds: waitRaw, ...serverArgs } = args;                     // wait_seconds — параметр моста, серверу его не отдаём
+  const forwarded = { ...rpc, params: { ...rpc.params, arguments: serverArgs } };
+  const deadline = Date.now() + Math.max(0, Math.min(Number(waitRaw) || 0, MAX_WAIT_S)) * 1000;
+  const key = String(serverArgs.task_id || '');
+  for (;;) {
+    const prev = lastCheck.get(key);
+    if (prev) { const gap = prev + intervalFor(key) - Date.now(); if (gap > 0) await sleep(gap); }   // агент торопится: подождём остаток интервала
+    const r = await remoteRpc(connected, forwarded);
+    const task = taskOf(r);
+    const running = isRunning(task);
+    const hint = task && task.poll && Number(task.poll.retry_after_seconds);   // сервер знает режим задачи: в Eco просит 3 с
+    if (running && hint > 0) { pollMsOf.set(key, hint * 1000); if (pollMsOf.size > 200) pollMsOf.delete(pollMsOf.keys().next().value); }
+    if (running) { lastCheck.set(key, Date.now()); if (lastCheck.size > 200) lastCheck.delete(lastCheck.keys().next().value); }
+    else { lastCheck.delete(key); pollMsOf.delete(key); }                    // готова, ошибка или нет связи: следующая проверка без задержки
+    if (!running || Date.now() + intervalFor(key) > deadline) return r;      // следующая проверка не уложится в ожидание: отдаём как есть (там подсказка poll)
+  }
+}
+
 const LOCAL_TOOLS = [
   { name: 'studio_connect_start', description: 'Начать подключение HookLab Studio: выдаёт одноразовую ссылку и код сверки. Ключ STUDIO- в чат не передаётся — человек вводит его только на странице HookLab.', inputSchema: { type: 'object', properties: {} } },
   { name: 'studio_connect_status', description: 'Проверить, подтвердил ли сервер HookLab подключение. wait_seconds (0–25) — подождать подтверждения без лишних вызовов.', inputSchema: { type: 'object', properties: { wait_seconds: { type: 'integer', minimum: 0, maximum: 25 } } } },
@@ -215,14 +251,17 @@ async function handle(rpc) {
     if (connected) { const r = await remoteRpc(connected, rpc); remote = (r.json && r.json.result && r.json.result.tools) || []; }
     if (!remote.length) remote = await loadCatalog();      // нет подключения или сервер не ответил: показываем каталог
     const own = new Set(LOCAL_TOOLS.map((t) => t.name));
-    return reply(id, { tools: [...LOCAL_TOOLS, ...remote.filter((t) => !own.has(t.name))] });
+    const withWait = (t) => t.name !== 'studio_get_operation' ? t : {      // мост умеет ждать готовности сам: агенту не нужно опрашивать в цикле
+      ...t, description: `${t.description || ''} Параметр wait_seconds (0–${MAX_WAIT_S}): мост сам проверяет задачу раз в 15 секунд (в Eco Mode раз в 3 секунды) и вернёт результат, как только он будет готов.`.trim(),
+      inputSchema: { ...(t.inputSchema || { type: 'object' }), properties: { ...((t.inputSchema || {}).properties || {}), wait_seconds: { type: 'integer', minimum: 0, maximum: MAX_WAIT_S } } } };
+    return reply(id, { tools: [...LOCAL_TOOLS, ...remote.filter((t) => !own.has(t.name)).map(withWait)] });
   }
   if (method === 'tools/call') {
     const name = params && params.name, args = (params && params.arguments) || {};
     if (name === 'studio_connect_start') return reply(id, await connectStart());
     if (name === 'studio_connect_status') return reply(id, await connectStatus(args));
     if (!connected) return reply(id, text(NOT_CONNECTED, true));
-    const r = await remoteRpc(connected, rpc);
+    const r = name === 'studio_get_operation' ? await getOperation(connected, rpc, args) : await remoteRpc(connected, rpc);
     if (r.unauthorized) return reply(id, text('Сервер HookLab отклонил подключение: оно отозвано или недействительно. Вызови studio_connect_start для нового подключения.', true));
     if (r.network) return reply(id, text('Нет связи с HookLab. Если операция платная, сначала проверь её статус по ID, а не запускай заново.', true));
     return send(r.json && r.json.jsonrpc ? { ...r.json, id } : { jsonrpc: '2.0', id, error: { code: -32603, message: 'Пустой ответ сервера' } });
