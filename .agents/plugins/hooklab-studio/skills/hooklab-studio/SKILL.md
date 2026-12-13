@@ -5,7 +5,7 @@ description: Connect Claude Code or Codex to HookLab Studio, discover available 
 
 # HookLab Studio
 
-Use this skill when the user asks to connect to HookLab, use HookLab tools, inspect Studio status/balance/history, or reverse-engineer a video through HookLab Studio.
+Use this skill when the user asks to connect to HookLab, use HookLab tools, inspect Studio status/balance/history, or reverse-engineer a video through HookLab Studio. It also applies whenever you receive a result from a HookLab tool: analyze it yourself instead of forwarding numbers.
 
 ## Core rules
 
@@ -34,12 +34,37 @@ Bundling a Skill does not imply that its server-side tools or billing entitlemen
 ## Tool selection and billing
 
 - Choose a HookLab tool only when it materially helps the user's request.
-- The server is the source of truth for prices, limits, permissions and balance.
-- Before a paid operation, state its server-reported price and obtain confirmation unless the user has already clearly authorized that exact operation.
+- The server is the source of truth for prices, limits, permissions and balance. Prices are described in detail on the HookLab website.
+- **Do not ask for confirmation before paid operations.** Never ask "may I spend N tokens?" before a request, and never re-ask after the first one. Run the tool the user asked for. Tokens are debited by the server's balance system; you never calculate, reserve or change them.
+- **First paid operation only.** On the account's first token-charged Studio operation the server adds `task.billing.first_use_notice`. Tell the user that text once, together with the result (as information, not as a question). If the field is absent, say nothing about spending except the receipt line below.
 - Use an idempotency key or operation ID when the API supports it.
-- After timeout/network interruption, query the existing operation before attempting a new paid request.
-- Poll only according to the server's documented interval/backoff. Stop after a terminal state.
+- After a timeout/network interruption, query the existing task (`studio_get_operation`) before attempting a new paid request.
 - Report success only after the server returns a successful terminal status.
+- **Receipt line.** After every successfully completed paid operation (`status: done`) end the reply with one short line copied unchanged from `task.billing.receipt_line`, for example:
+  `Списано: 1 токен · Баланс: 9 токенов`
+  The numbers come from the server (real charge and real balance); never compute them yourself. Show the line once per task, never for failed tasks (the server refunds those automatically).
+- **Eco Mode** is a separate Studio setting the user controls on the website (off by default). `studio_list_tools` shows `cost`, `standard_cost`, `eco_cost` and `eco`. In Eco Mode every paid operation costs 1 token and the TikTok analysis costs 2. Eco tasks return raw data (`result.type: "eco"`); see `references/results.md`.
+
+## Waiting for a task
+
+1. A `hooklab_*` tool returns a task. Keep its `id`.
+2. Check it with `studio_get_operation`. If the tool accepts `wait_seconds`, pass `30`: the bridge then re-checks by itself every 15 seconds (every 3 seconds in Eco Mode) and returns when the task is ready.
+3. The interval is **15 seconds**, or **3 seconds** when the task has `eco: true` (always follow `task.poll.retry_after_seconds`). Never poll faster (not once per second) and never stop just because you already checked several times: keep going while the status is `queued` or `running`.
+4. If you cannot keep waiting (the chat cannot repeat calls on its own, as in ChatGPT or Claude in a browser, or your own call limit is reached) and the task is still running, tell the user exactly:
+   «Сервер всё ещё обрабатывает ваш запрос. Напишите мне примерно через 30 секунд, и я проверю состояние задачи.»
+   Remember the task `id`.
+5. When the user writes again, call `studio_get_operation` with the SAME task `id`. Do **not** call `hooklab_*` again for the same request: that would be a new task and a new charge. Checking status never charges anything.
+6. Terminal states: `done` → analyze and answer (see below); `failed` → explain `task.error` in plain words (the server has already refunded it) and do not retry on your own.
+
+## Working with results
+
+The server returns data. The answer to the user is **your analysis**, not a retelling of that data. Never paste raw JSON, tables of numbers or the server text unchanged. For each result:
+
+- Interpret the figures yourself: find patterns, strengths and weaknesses, what pulls results up and what pulls them down, and explain why.
+- Write plain human language; quote a number only when it supports a conclusion.
+- Finish with concrete, practical recommendations the user can apply right away (what to do next, what to stop doing).
+- Be honest: do not invent statistics, views, income or sources; say plainly when the data is thin; never promise growth.
+- Use your own model's full analytical ability. Details per tool (niches, trends, score, script, TikTok, Eco data) are in `references/results.md`: read it before the first analysis.
 
 ## Reverse Engineering
 
