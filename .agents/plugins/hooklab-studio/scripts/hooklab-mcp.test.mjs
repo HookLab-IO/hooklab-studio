@@ -23,6 +23,7 @@ const sha256 = (s) => createHash('sha256').update(s, 'utf8').digest('hex');
 
 // Описания инструментов, как их отдаёт сервер (сокращённо).
 const SERVER_TOOLS = [
+  { name: 'studio_get_operation', description: 'Статус задачи.', inputSchema: { type: 'object', properties: { task_id: { type: 'string' } } } },
   { name: 'studio_status', description: 'Проверить авторизацию.', inputSchema: { type: 'object', properties: {} } },
   { name: 'studio_list_tools', description: 'Список инструментов.', inputSchema: { type: 'object', properties: {} } },
   { name: 'hooklab_script', description: 'Сценарий.', inputSchema: { type: 'object', properties: { topic: { type: 'string' } } } },
@@ -30,7 +31,7 @@ const SERVER_TOOLS = [
 
 // ------------------------------------------------------------------ поддельный сервер HookLab
 async function startMockServer() {
-  const state = { pending: new Map(), approved: new Set(), pairBodies: [], mcpCalls: [] };
+  const state = { pending: new Map(), approved: new Set(), pairBodies: [], mcpCalls: [], opChecks: [], opRunningFor: 2, created: 0 };
   const server = createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => { raw += c; });
@@ -55,6 +56,13 @@ async function startMockServer() {
         if (body.method === 'tools/list') return json(200, { jsonrpc: '2.0', id: body.id, result: { tools: SERVER_TOOLS } });
         if (body.method === 'tools/call') {
           const { name, arguments: args } = body.params;
+          if (name === 'studio_get_operation') {                                   // задача «выполняется» первые opRunningFor проверок
+            state.opChecks.push({ at: Date.now(), args });
+            const done = state.opChecks.length > state.opRunningFor;
+            const task = { id: args.task_id, status: done ? 'done' : 'running', ...(done ? { billing: { receipt_line: 'Списано: 1 токен · Баланс: 9 токенов' } } : { poll: { retry_after_seconds: 15, do_not_resubmit: true } }) };
+            return json(200, { jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: JSON.stringify({ task }) }], structuredContent: { task } } });
+          }
+          if (name.startsWith('hooklab_')) state.created += 1;                     // сколько раз реально запускали платную задачу
           const value = name === 'studio_status' ? { status: 'authorized', owner: { display_name: 'Аня' } } : { echo: args, tool: name };
           return json(200, { jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value } });
         }
@@ -72,9 +80,9 @@ async function startMockServer() {
 }
 
 // ------------------------------------------------------------------ запуск моста как это делает хост (stdio, JSON по строке)
-function startBridge(serverUrl, home, agent = 'codex') {
+function startBridge(serverUrl, home, agent = 'codex', extraEnv = {}) {
   const child = spawn(process.execPath, [BRIDGE], {
-    env: { ...process.env, HOOKLAB_STUDIO_URL: serverUrl, HOOKLAB_STUDIO_HOME: home, HOOKLAB_STUDIO_NO_KEYCHAIN: '1', HOOKLAB_AGENT_TYPE: agent },
+    env: { ...process.env, HOOKLAB_STUDIO_URL: serverUrl, HOOKLAB_STUDIO_HOME: home, HOOKLAB_STUDIO_NO_KEYCHAIN: '1', HOOKLAB_AGENT_TYPE: agent, ...extraEnv },
     stdio: ['pipe', 'pipe', 'ignore'],
   });
   const waiting = new Map();
@@ -96,10 +104,10 @@ function startBridge(serverUrl, home, agent = 'codex') {
   return { rpc, call, toolNames, notifications, close: () => child.kill() };
 }
 
-async function withWorld(fn, agent) {
+async function withWorld(fn, agent, extraEnv = {}) {
   const server = await startMockServer();
   const home = mkdtempSync(join(tmpdir(), 'hooklab-bridge-'));
-  const bridge = startBridge(server.url, home, agent);
+  const bridge = startBridge(server.url, home, agent, extraEnv);
   try { await bridge.rpc('initialize', { protocolVersion: '2025-06-18' }); await fn({ server, bridge, home }); }
   finally { bridge.close(); await server.close(); rmSync(home, { recursive: true, force: true }); }
 }
@@ -180,13 +188,66 @@ test('отозванное подключение: агент получает �
   });
 });
 
-test('агент называется по семейству: Claude и Codex, без дат и «Другой агент»', async () => {
+test('четыре разных агента: имя берётся из типа подключения (ChatGPT, Claude, Codex, Claude Code)', async () => {
+  for (const [agent, name] of [['claude', 'Claude'], ['chatgpt', 'ChatGPT'], ['codex', 'Codex'], ['claude_code', 'Claude Code']]) {
+    await withWorld(async ({ server, bridge }) => {
+      await bridge.call('studio_connect_start');
+      assert.deepEqual([server.pairBodies[0].agent_type, server.pairBodies[0].name], [agent, name]);
+    }, agent);
+  }
+});
+
+// ------------------------------------------------------------------ опрос задач: не чаще раза в интервал, без повторного запуска
+// В тесте интервал сокращён до 300 мс (HOOKLAB_POLL_MS), в бою он 15 секунд.
+async function connected(bridge, server) {
+  await bridge.call('studio_connect_start'); server.approveAll(); await bridge.call('studio_connect_status', { wait_seconds: 5 });
+}
+const TASK = 'a'.repeat(32);
+
+test('агент торопится: проверки одной задачи идут не чаще интервала и не создают новую задачу', async () => {
   await withWorld(async ({ server, bridge }) => {
-    await bridge.call('studio_connect_start');
-    assert.deepEqual([server.pairBodies[0].agent_type, server.pairBodies[0].name], ['claude', 'Claude']);
-  }, 'claude');
+    await connected(bridge, server);
+    const created = server.created;
+    const statuses = [];
+    for (let i = 0; i < 3; i++) {                                              // три подряд вызова без пауз, как у «нетерпеливого» агента
+      const r = await bridge.call('studio_get_operation', { task_id: TASK });
+      statuses.push(r.structuredContent.task.status);
+    }
+    assert.deepEqual(statuses, ['running', 'running', 'done']);
+    const gaps = server.opChecks.slice(1).map((c, i) => c.at - server.opChecks[i].at);
+    assert.equal(gaps.length, 2);
+    for (const gap of gaps) assert.ok(gap >= 250, `интервал между проверками ${gap} мс меньше 300`);
+    assert.equal(server.created, created, 'проверка статуса не должна запускать платную задачу заново');
+  }, 'codex', { HOOKLAB_POLL_MS: '300' });
+});
+
+test('wait_seconds: один вызов ждёт готовности сам, проверяя раз в интервал; параметр серверу не уходит', async () => {
   await withWorld(async ({ server, bridge }) => {
-    await bridge.call('studio_connect_start');
-    assert.deepEqual([server.pairBodies[0].agent_type, server.pairBodies[0].name], ['chatgpt', 'Codex']);
-  }, 'chatgpt');
+    await connected(bridge, server);
+    const r = await bridge.call('studio_get_operation', { task_id: TASK, wait_seconds: 5 });
+    assert.equal(r.structuredContent.task.status, 'done');
+    assert.equal(server.opChecks.length, 3);                                   // 2 раза «выполняется» + готово: всё в одном вызове
+    assert.ok(server.opChecks.every((c) => c.args.wait_seconds === undefined), 'wait_seconds относится к мосту, серверу его отдавать нельзя');
+    assert.match(r.structuredContent.task.billing.receipt_line, /^Списано: 1 токен · Баланс: \d+ токенов$/);
+  }, 'codex', { HOOKLAB_POLL_MS: '300' });
+});
+
+test('готовая задача проверяется сразу, без искусственной паузы', async () => {
+  await withWorld(async ({ server, bridge }) => {
+    await connected(bridge, server);
+    server.opRunningFor = 0;
+    const t0 = Date.now();
+    const r = await bridge.call('studio_get_operation', { task_id: TASK });
+    assert.equal(r.structuredContent.task.status, 'done');
+    assert.ok(Date.now() - t0 < 250, 'Eco-результат готов сразу, ждать интервал незачем');
+  }, 'codex', { HOOKLAB_POLL_MS: '300' });
+});
+
+test('в списке инструментов у studio_get_operation есть wait_seconds', async () => {
+  await withWorld(async ({ bridge }) => {
+    const tools = (await bridge.rpc('tools/list')).result.tools;
+    const op = tools.find((t) => t.name === 'studio_get_operation');
+    assert.equal(op.inputSchema.properties.wait_seconds.maximum, 45);
+    assert.match(op.description, /15 секунд/);
+  });
 });
